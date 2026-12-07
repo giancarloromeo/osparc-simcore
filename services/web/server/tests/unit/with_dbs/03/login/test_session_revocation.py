@@ -155,6 +155,25 @@ async def test_forged_cookie_issued_before_last_password_write_is_evicted(client
         assert await _me_status(client, cookies=old) == status.HTTP_401_UNAUTHORIZED
 
 
+async def test_anonymous_session_write_does_not_reissue_a_revoked_cookie(client: TestClient):
+    """a route writing to the session (the captcha here) must not move the cookie's
+    issuance time: if it did, replaying a revoked cookie on any anonymous session
+    write would forward-date it past the epoch and undo the revocation"""
+    assert client.app
+    async with NewUser(app=client.app) as user:
+        old = _build_session_cookie(client.app, user["email"], created_offset_s=-3600)
+        assert await _me_status(client, cookies=old) == status.HTTP_401_UNAUTHORIZED
+
+        captcha_url = client.app.router["create_captcha"].url_for()
+        response = await client.get(f"{captcha_url}", cookies=old)
+        assert response.status == status.HTTP_200_OK
+        assert DEFAULT_SESSION_COOKIE_NAME in response.cookies
+
+        await _password_write_epoch.clear_epoch_cache()
+        replayed = {DEFAULT_SESSION_COOKIE_NAME: response.cookies[DEFAULT_SESSION_COOKIE_NAME].value}
+        assert await _me_status(client, cookies=replayed) == status.HTTP_401_UNAUTHORIZED
+
+
 async def test_forward_auth_session_revoked_after_change_password(
     client: TestClient, other_client: TestClient, user_password: str, default_product_name: str
 ):

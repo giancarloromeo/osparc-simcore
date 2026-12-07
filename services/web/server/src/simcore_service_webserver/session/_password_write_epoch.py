@@ -16,9 +16,10 @@ import logging
 from datetime import datetime
 from typing import Final, cast
 
-from aiocache import SimpleMemoryCache
+from aiocache import SimpleMemoryCache  # type: ignore[import-untyped]
 from aiohttp import web
 from models_library.emails import LowerCaseEmailStr
+from servicelib.aiohttp.db_asyncpg_engine import DB_ASYNC_ENGINE_APPKEY
 from simcore_postgres_database.utils_users import UsersRepo
 
 from ..db.plugin import get_asyncpg_engine
@@ -47,13 +48,19 @@ async def get_password_write_epoch_or_none(app: web.Application, *, email: Lower
     """Timestamp of `email`'s last user-initiated password write (None: never)
 
     Cached per process; cache faults degrade to a direct read, database errors
-    propagate to the caller.
+    propagate to the caller. An app without a configured engine (e.g. isolated
+    test apps that mock the database setup) has no epoch to check against: None.
     """
+    if DB_ASYNC_ENGINE_APPKEY not in app:
+        return None
+
     key = _cache_key(email)
 
     try:
         cached = await _epoch_cache.get(key, default=_MISS)
-    except Exception:
+    except Exception:  # pylint: disable=broad-exception-caught
+        # no typed failure surface on cache backends; a cache fault must not
+        # break identification, it degrades to the direct read below
         cached = _MISS
 
     if cached is not _MISS:
@@ -63,7 +70,7 @@ async def get_password_write_epoch_or_none(app: web.Application, *, email: Lower
 
     try:
         await _epoch_cache.set(key, epoch, ttl=_EPOCH_CACHE_TTL_SECONDS)
-    except Exception:
+    except Exception:  # pylint: disable=broad-exception-caught
         _logger.warning("could not cache password-write epoch for %s", _mask_email(email), exc_info=True)
 
     return epoch

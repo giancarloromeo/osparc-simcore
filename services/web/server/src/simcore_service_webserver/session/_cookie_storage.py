@@ -5,14 +5,42 @@ Extends aiohttp_session.cookie_storage
 
 import logging
 import time
+from typing import Any
 
 import aiohttp_session
 from aiohttp import web
 from aiohttp_session.cookie_storage import EncryptedCookieStorage
+from cryptography.fernet import InvalidToken
 
 from .errors import SessionValueError
 
 _logger = logging.getLogger(__name__)
+
+
+class StableCreatedSession(aiohttp_session.Session):
+    """Session whose `created` time moves only when an identity is issued
+
+    `aiohttp_session.Session` moves `created` to now on every item write (its
+    `__setitem__`/`__delitem__`). Session revocation (SEC-WS-56) reads `created` as
+    the issuance time of the cookie and rejects one issued before the user's last
+    password write, so an incidental write on an anonymous route (e.g. storing a
+    captcha) would forward-date a revoked cookie past the epoch and re-activate it.
+    Here writes never move `created`; identity issuance moves it explicitly, see
+    `reissue()`.
+    """
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self._mapping[key] = value
+        self._changed = True
+
+    def __delitem__(self, key: str) -> None:
+        del self._mapping[key]
+        self._changed = True
+
+    def reissue(self) -> None:
+        """Marks the session as issued at the current time"""
+        self._created = int(time.time())
+        self._changed = True
 
 
 def _share_cookie_across_all_subdomains(
@@ -32,6 +60,31 @@ def _share_cookie_across_all_subdomains(
 
 
 class SharedCookieEncryptedCookieStorage(EncryptedCookieStorage):
+    # the library constructs plain Session objects in load_session/new_session;
+    # the overrides below pin it to StableCreatedSession (the session-revocation
+    # check needs a creation time that incidental writes do not move)
+
+    async def new_session(self) -> aiohttp_session.Session:
+        return StableCreatedSession(None, data=None, new=True, max_age=self.max_age)
+
+    async def load_session(self, request: web.Request) -> aiohttp_session.Session:
+        # --------------------------------------------------------
+        # WARNING: taken and adapted from `EncryptedCookieStorage.load_session`;
+        # only the constructed class differs. Adjust if the library changes.
+        # --------------------------------------------------------
+        assert aiohttp_session.__version__ == "2.12.1"  # nosec
+
+        cookie = self.load_cookie(request)
+        if cookie is None:
+            return StableCreatedSession(None, data=None, new=True, max_age=self.max_age)
+
+        try:
+            data = self._decoder(self._fernet.decrypt(cookie.encode("utf-8"), ttl=self.max_age).decode("utf-8"))
+            return StableCreatedSession(None, data=data, new=False, max_age=self.max_age)
+        except InvalidToken:
+            _logger.warning("Cannot decrypt cookie value, create a new fresh session")
+            return StableCreatedSession(None, data=None, new=True, max_age=self.max_age)
+
     async def save_session(
         self,
         request: web.Request,

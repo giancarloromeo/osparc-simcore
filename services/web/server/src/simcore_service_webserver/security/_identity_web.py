@@ -2,6 +2,8 @@ from aiohttp import web
 from aiohttp_security.api import IDENTITY_KEY, forget, remember
 from models_library.emails import LowerCaseEmailStr
 
+from ..session.api import reissue_session
+
 # Identification *string* for an authenticated user
 type IdentityStr = str
 
@@ -18,6 +20,9 @@ async def remember_identity(
         response=response,
         identity=user_email,
     )
+    # issuing an identity restarts the session clock: revocation rejects cookies
+    # issued before the last password write, this one is issued now
+    await reissue_session(request)
     return response
 
 
