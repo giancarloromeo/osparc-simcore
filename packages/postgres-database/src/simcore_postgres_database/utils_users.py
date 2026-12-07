@@ -388,9 +388,32 @@ class UsersRepo:
             result = await conn.execute(
                 users_secrets.update()
                 .where((users_secrets.c.user_id == user_id) & (users_secrets.c.password_hash == expected_password_hash))
-                .values(password_hash=new_password_hash)
+                # this transparent rehash keeps the SAME password: `modified` is the
+                # session-revocation epoch (see get_password_write_epoch_or_none), so it
+                # is assigned to itself here — otherwise the column's onupdate would move
+                # the epoch and log every other session of the user out on a param upgrade
+                .values(password_hash=new_password_hash, modified=users_secrets.c.modified)
             )
             return result.rowcount == 1
+
+    async def get_password_write_epoch_or_none(
+        self, connection: AsyncConnection | None = None, *, email: str
+    ) -> datetime | None:
+        """Timestamp of the last user-initiated password write for `email`, or None
+
+        Sessions issued before this timestamp must no longer authenticate
+        (SEC-WS-56 session revocation). `users_secrets.modified` is the epoch: it
+        moves on every write to the row except the transparent login-time rehash,
+        which pins it. Any future writer of `users_secrets` must likewise pin
+        `modified` unless revoking all sessions of the user is intended.
+        """
+        async with transaction_context(self._engine, connection) as conn:
+            result = await conn.execute(
+                sa.select(users_secrets.c.modified)
+                .select_from(users_secrets.join(users, users_secrets.c.user_id == users.c.id))
+                .where(users.c.email == email)
+            )
+            return result.scalar()
 
     async def is_email_used(self, connection: AsyncConnection | None = None, *, email: str) -> bool:
         async with pass_or_acquire_connection(self._engine, connection) as conn:

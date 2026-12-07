@@ -12,6 +12,7 @@ from ....notifications import notifications_service
 from ....notifications.models import EmailContact
 from ....products import products_web
 from ....products.models import Product
+from ....security import security_web
 from ....users import users_service
 from ....utils import HOUR
 from ....utils_rate_limiting import global_rate_limit_route
@@ -224,6 +225,7 @@ async def change_password(request: web.Request):
     _auth_service.check_password_length_or_raise(new_password=passwords.new.get_secret_value(), settings=settings)
 
     user = await _auth_service.get_user_or_none(request.app, user_id=user_id)
+    assert user  # login_required: an identity resolves to an existing user
 
     try:
         await _auth_service.check_authorized_user_credentials(
@@ -243,4 +245,9 @@ async def change_password(request: web.Request):
         verify_current_password=False,
     )
 
-    return flash_response(translate_message(MSG_PASSWORD_CHANGED, request))
+    response = flash_response(translate_message(MSG_PASSWORD_CHANGED, request))
+
+    # the password write revokes every session issued before it — including this
+    # caller's own; re-writing the identity refreshes the cookie issuance time so this
+    # device stays logged in while all other sessions 401 on their next request
+    return await security_web.remember_identity(request, response, user_email=user["email"])

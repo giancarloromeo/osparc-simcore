@@ -99,3 +99,27 @@ async def test_update_user_password_hash_if_unchanged(asyncpg_engine: AsyncEngin
         user_id=user["id"], expected_password_hash=current_hash, new_password_hash=new_hash
     )
     assert await repo.get_password_hash(user_id=user["id"]) == new_hash
+
+
+async def test_password_write_epoch_moves_on_user_write_and_pinned_on_rehash(
+    asyncpg_engine: AsyncEngine, user: dict[str, Any], faker: Faker
+):
+    repo = UsersRepo(asyncpg_engine)
+
+    assert await repo.get_password_write_epoch_or_none(email="nobody@nowhere.com") is None
+
+    epoch = await repo.get_password_write_epoch_or_none(email=user["email"])
+    assert epoch is not None
+
+    # a transparent rehash (same password, param upgrade) must NOT move the
+    # session-revocation epoch, or every other session of the user would be logged out
+    assert await repo.update_user_password_hash_if_unchanged(
+        user_id=user["id"], expected_password_hash=user["password_hash"], new_password_hash=faker.password()
+    )
+    assert await repo.get_password_write_epoch_or_none(email=user["email"]) == epoch
+
+    # a user-initiated password write moves it (sessions issued before it get revoked)
+    await repo.update_user_password_hash(user_id=user["id"], password_hash=faker.password())
+    moved_epoch = await repo.get_password_write_epoch_or_none(email=user["email"])
+    assert moved_epoch is not None
+    assert moved_epoch > epoch
