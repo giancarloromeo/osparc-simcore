@@ -302,6 +302,9 @@ async def test_compute_input_data(
         [mock.call(mock.ANY, file_link_type=tasks_file_link_type) for n in fake_io_data]
     )
     assert computed_input_data.keys() == fake_io_data.keys()
+    assert {key for key, value in computed_input_data.items() if isinstance(value, FileUrl)} == {
+        key for key, value_type in fake_io_schema.items() if value_type["type"] == "data:*/*"
+    }
 
 
 @pytest.fixture

@@ -5,7 +5,7 @@
 # pylint: disable=too-many-instance-attributes
 
 import asyncio
-import datetime as dt
+import datetime  # noqa: ICN001
 import json
 import logging
 import threading
@@ -488,6 +488,6 @@ def with_short_max_silence_timeout(
     return app_environment | setenvs_from_dict(
         monkeypatch,
         {
-            "DASK_SIDECAR_MAX_LOG_SILENCE_TIMEOUT": f"{dt.timedelta(seconds=0.5)}",
+            "DASK_SIDECAR_MAX_LOG_SILENCE_TIMEOUT": f"{datetime.timedelta(seconds=0.5)}",
         },
     )

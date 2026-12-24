@@ -106,15 +106,10 @@ class FileUrl(BaseModel):
     )
 
 
-# NOTE: the platform decides from the port's type whether a value is a file, and says so by
-# creating a FileUrl. Only such an instance counts as a file here. An object with the keys of
-# a FileUrl is data defined by a user or a service (e.g. the value of a `ref_contentSchema`
-# port) and SHALL stay a dict: promoted to a FileUrl, it would tell the dask-sidecar which
-# file to transfer and where to.
-# InstanceOf checks the type in python validation only, which is how these models are built
-# before they travel pickled through dask. Do NOT validate them from json text: in that mode
-# an object with these keys is still turned into a FileUrl.
-PortValue: TypeAlias = Annotated[  # noqa: UP040  # the alias carries pydantic Field metadata, so it stays assignment-based
+# The dask-sidecar transfers every FileUrl, so only a FileUrl instance counts as a file: a dict
+# with the same keys is user or service data (e.g. a `ref_contentSchema` value).
+# InstanceOf applies to python validation only: do NOT validate these models from JSON text.
+PortValue: TypeAlias = Annotated[  # noqa: UP040  # pydantic Field metadata
     StrictBool | StrictInt | StrictFloat | StrictStr | InstanceOf[FileUrl] | list[Any] | dict[str, Any] | None,
     Field(union_mode="left_to_right"),
 ]
@@ -142,7 +137,7 @@ class TaskInputData(DictModel[ServicePortKey, PortValue]):
     )
 
 
-PortSchemaValue: TypeAlias = Annotated[PortSchema | FilePortSchema, Field(union_mode="left_to_right")]  # noqa: UP040  # the alias carries pydantic Field metadata, so it stays assignment-based
+PortSchemaValue: TypeAlias = Annotated[PortSchema | FilePortSchema, Field(union_mode="left_to_right")]  # noqa: UP040  # pydantic Field metadata
 
 
 class TaskOutputDataSchema(DictModel[ServicePortKey, PortSchemaValue]):
@@ -199,6 +194,7 @@ class TaskOutputData(DictModel[ServicePortKey, PortValue]):
 
         for output_key, output_params in schema.items():
             if isinstance(output_params, FilePortSchema):
+                data.pop(output_key, None)  # file ports take their value from the file only
                 file_relpath = output_params.mapping or output_key
                 file_path = output_folder / file_relpath
                 if file_path.exists():
