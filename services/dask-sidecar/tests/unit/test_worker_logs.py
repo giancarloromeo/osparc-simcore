@@ -13,6 +13,7 @@ import pytest
 from dask_task_models_library.container_tasks.docker import DockerBasicAuth
 from dask_task_models_library.container_tasks.encryption import JobEncryptionContext
 from dask_task_models_library.container_tasks.io import (
+    FileUrl,
     TaskInputData,
     TaskOutputDataSchema,
 )
@@ -48,7 +49,9 @@ def _task_parameters() -> ContainerTaskParameters:
         envs=dict(_SECRETS),
         labels={},
         boot_mode=BootMode.CPU,
-        input_data=TaskInputData.model_validate({"some_input": {"url": _INPUT_URL, "file_mapping": "input.dat"}}),
+        input_data=TaskInputData.model_validate(
+            {"some_input": FileUrl(url=AnyUrl(_INPUT_URL), file_mapping="input.dat")}
+        ),
         output_data_keys=TaskOutputDataSchema.model_validate(
             {"some_output": {"required": True, "mapping": "output.dat", "url": _OUTPUT_URL}}
         ),

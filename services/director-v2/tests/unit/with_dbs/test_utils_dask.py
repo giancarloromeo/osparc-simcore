@@ -177,12 +177,12 @@ def fake_task_output_data(
 ) -> TaskOutputData:
     converted_data = {
         key: (
-            {
-                "url": faker.url(),
-                "file_mapping": (
+            FileUrl(
+                url=TypeAdapter(AnyUrl).validate_python(faker.url()),
+                file_mapping=(
                     next(iter(fake_io_schema[key]["fileToKeyMap"])) if "fileToKeyMap" in fake_io_schema[key] else None
                 ),
-            }
+            )
             if fake_io_schema[key]["type"] == "data:*/*"
             else value
         )

@@ -6,6 +6,7 @@ import pytest
 from cloudpickle import dumps, loads
 from dask_task_models_library.container_tasks.io import (
     FilePortSchema,
+    FileUrl,
     TaskInputData,
     TaskOutputData,
     TaskOutputDataSchema,
@@ -158,6 +159,60 @@ def test_objects_are_compatible_with_dask_requirements(model_cls, model_cls_exam
         model_instance = model_cls.model_validate(example)
         reloaded_instance = loads(dumps(model_instance))
         assert reloaded_instance == model_instance
+
+
+@pytest.mark.parametrize("model_cls", [TaskInputData, TaskOutputData])
+@pytest.mark.parametrize(
+    "file_url_lookalike",
+    [
+        {"url": "https://some_file_url"},
+        {"url": "https://some_file_url", "file_mapping": "/some/absolute/path"},
+        {"url": "https://some_file_url", "file_mapping": "../some_file_name.txt", "file_mime_type": "text/plain"},
+    ],
+)
+def test_object_that_looks_like_a_file_url_remains_plain_data(
+    model_cls: type[TaskInputData | TaskOutputData], file_url_lookalike: dict[str, str]
+):
+    # the value of an object port (e.g. ref_contentSchema) is data of the user: it SHALL not become a file to transfer
+    file_url = FileUrl.model_validate(file_url_lookalike)
+    model_instance = model_cls.model_validate({"object_port": file_url_lookalike, "file_port": file_url})
+
+    assert not isinstance(model_instance["object_port"], FileUrl)
+    assert model_instance["object_port"] == file_url_lookalike
+    assert model_instance["file_port"] is file_url
+
+    reloaded_instance = loads(dumps(model_instance))
+    assert reloaded_instance == model_instance
+    assert isinstance(reloaded_instance["file_port"], FileUrl)
+
+
+def test_create_task_output_from_task_only_file_ports_are_file_urls(tmp_path: Path):
+    task_output_schema = TaskOutputDataSchema.model_validate(
+        {
+            "object_output": {"required": True},
+            "file_output": {"required": True, "url": "s3://some_file_url", "mapping": "the_output_filename"},
+            "optional_file_output": {"required": False, "url": "s3://another_file_url"},
+        }
+    )
+    # these values are written by the service: they SHALL not choose which file the sidecar uploads nor its target
+    file_url_lookalike = {"url": "https://some_other_url", "file_mapping": "../some_other_file"}
+    (tmp_path / "outputs.json").write_text(
+        json.dumps({"object_output": file_url_lookalike, "optional_file_output": file_url_lookalike})
+    )
+    (tmp_path / "the_output_filename").write_text("some file content")
+
+    task_output_data = TaskOutputData.from_task_output(
+        schema=task_output_schema,
+        output_folder=tmp_path,
+        output_file_ext="outputs.json",
+    )
+
+    assert task_output_data["object_output"] == file_url_lookalike
+    assert task_output_data["optional_file_output"] == file_url_lookalike
+    assert task_output_data["file_output"] == FileUrl.model_validate(
+        {"url": "s3://some_file_url", "file_mapping": "the_output_filename"}
+    )
+    assert [k for k, v in task_output_data.items() if isinstance(v, FileUrl)] == ["file_output"]
 
 
 def test_create_task_output_from_task_ignores_additional_entries(tmp_path: Path, faker: Faker):

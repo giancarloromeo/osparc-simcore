@@ -12,6 +12,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    InstanceOf,
     StrictBool,
     StrictFloat,
     StrictInt,
@@ -105,8 +106,16 @@ class FileUrl(BaseModel):
     )
 
 
-PortValue: TypeAlias = Annotated[
-    StrictBool | StrictInt | StrictFloat | StrictStr | FileUrl | list[Any] | dict[str, Any] | None,
+# NOTE: the platform decides from the port's type whether a value is a file, and says so by
+# creating a FileUrl. Only such an instance counts as a file here. An object with the keys of
+# a FileUrl is data defined by a user or a service (e.g. the value of a `ref_contentSchema`
+# port) and SHALL stay a dict: promoted to a FileUrl, it would tell the dask-sidecar which
+# file to transfer and where to.
+# InstanceOf checks the type in python validation only, which is how these models are built
+# before they travel pickled through dask. Do NOT validate them from json text: in that mode
+# an object with these keys is still turned into a FileUrl.
+PortValue: TypeAlias = Annotated[  # noqa: UP040  # the alias carries pydantic Field metadata, so it stays assignment-based
+    StrictBool | StrictInt | StrictFloat | StrictStr | InstanceOf[FileUrl] | list[Any] | dict[str, Any] | None,
     Field(union_mode="left_to_right"),
 ]
 
@@ -133,7 +142,7 @@ class TaskInputData(DictModel[ServicePortKey, PortValue]):
     )
 
 
-PortSchemaValue: TypeAlias = Annotated[PortSchema | FilePortSchema, Field(union_mode="left_to_right")]
+PortSchemaValue: TypeAlias = Annotated[PortSchema | FilePortSchema, Field(union_mode="left_to_right")]  # noqa: UP040  # the alias carries pydantic Field metadata, so it stays assignment-based
 
 
 class TaskOutputDataSchema(DictModel[ServicePortKey, PortSchemaValue]):
@@ -176,7 +185,7 @@ class TaskOutputData(DictModel[ServicePortKey, PortValue]):
     @classmethod
     def from_task_output(
         cls, schema: TaskOutputDataSchema, output_folder: Path, output_file_ext: str
-    ) -> "TaskOutputData":
+    ) -> TaskOutputData:
         data = {}
         # try reading the outputs.json if available
         output_data_file = output_folder / output_file_ext
@@ -193,10 +202,7 @@ class TaskOutputData(DictModel[ServicePortKey, PortValue]):
                 file_relpath = output_params.mapping or output_key
                 file_path = output_folder / file_relpath
                 if file_path.exists():
-                    data[output_key] = {
-                        "url": f"{output_params.url}",
-                        "file_mapping": file_relpath,
-                    }
+                    data[output_key] = FileUrl(url=output_params.url, file_mapping=file_relpath)
                 elif output_params.required:
                     msg = f"Could not locate '{file_path}' in {output_folder}"
                     raise ValueError(msg)

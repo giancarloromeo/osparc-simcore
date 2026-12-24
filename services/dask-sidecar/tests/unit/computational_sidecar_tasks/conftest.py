@@ -5,7 +5,7 @@
 # pylint: disable=too-many-instance-attributes
 
 import asyncio
-import datetime
+import datetime as dt
 import json
 import logging
 import threading
@@ -102,8 +102,10 @@ def dask_subsystem_mock(
 def _bash_check_env_exist(variable_name: str, variable_value: str) -> list[str]:
     return [
         f"if [ -z ${{{variable_name}+x}} ];then echo {variable_name} does not exist && exit 9;fi",
-        f'if [ "${{{variable_name}}}" != "{variable_value}" ];then echo expected '
-        f'"{variable_value}" and found "${{{variable_name}}}" && exit 9;fi',
+        (
+            f'if [ "${{{variable_name}}}" != "{variable_value}" ];then echo expected '
+            f'"{variable_value}" and found "${{{variable_name}}}" && exit 9;fi'
+        ),
     ]
 
 
@@ -208,8 +210,10 @@ def sleeper_task(
 
     list_of_bash_commands += [
         f"echo '{faker.text(max_nb_chars=17216)}'",
-        f"(test -f ${{INPUT_FOLDER}}/{input_json_file_name} || "
-        f"(echo ${{INPUT_FOLDER}}/{input_json_file_name} file does not exists && exit 1))",
+        (
+            f"(test -f ${{INPUT_FOLDER}}/{input_json_file_name} || "
+            f"(echo ${{INPUT_FOLDER}}/{input_json_file_name} file does not exists && exit 1))"
+        ),
         f"echo $(cat ${{INPUT_FOLDER}}/{input_json_file_name})",
         f"sleep {randint(1, 4)}",  # noqa: S311
     ]
@@ -246,14 +250,8 @@ def sleeper_task(
             **(
                 jsonable_outputs
                 | {
-                    "pytest_file": {
-                        "url": f"{output_file_url}",
-                        "file_mapping": "a_outputfile",
-                    },
-                    "pytest_file_with_mapping": {
-                        "url": f"{output_file_url}",
-                        "file_mapping": "subfolder/a_outputfile",
-                    },
+                    "pytest_file": FileUrl(url=output_file_url, file_mapping="a_outputfile"),
+                    "pytest_file_with_mapping": FileUrl(url=output_file_url, file_mapping="subfolder/a_outputfile"),
                 }
             ),
         }
@@ -264,10 +262,12 @@ def sleeper_task(
     # check for the log file if legacy version
     list_of_bash_commands += [
         "echo $(ls -tlah ${LOG_FOLDER})",
-        f"(test {'!' if integration_version > LEGACY_INTEGRATION_VERSION else ''} "
-        f"-f ${{LOG_FOLDER}}/{LEGACY_SERVICE_LOG_FILE_NAME} || "
-        f"(echo ${{LOG_FOLDER}}/{LEGACY_SERVICE_LOG_FILE_NAME} file does "
-        f"{'' if integration_version > LEGACY_INTEGRATION_VERSION else 'not'} exists && exit 1))",
+        (
+            f"(test {'!' if integration_version > LEGACY_INTEGRATION_VERSION else ''} "
+            f"-f ${{LOG_FOLDER}}/{LEGACY_SERVICE_LOG_FILE_NAME} || "
+            f"(echo ${{LOG_FOLDER}}/{LEGACY_SERVICE_LOG_FILE_NAME} file does "
+            f"{'' if integration_version > LEGACY_INTEGRATION_VERSION else 'not'} exists && exit 1))"
+        ),
     ]
     if integration_version == LEGACY_INTEGRATION_VERSION:
         list_of_bash_commands = [
@@ -488,6 +488,6 @@ def with_short_max_silence_timeout(
     return app_environment | setenvs_from_dict(
         monkeypatch,
         {
-            "DASK_SIDECAR_MAX_LOG_SILENCE_TIMEOUT": f"{datetime.timedelta(seconds=0.5)}",
+            "DASK_SIDECAR_MAX_LOG_SILENCE_TIMEOUT": f"{dt.timedelta(seconds=0.5)}",
         },
     )
