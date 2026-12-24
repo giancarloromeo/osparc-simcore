@@ -5,7 +5,7 @@
 # pylint: disable=too-many-instance-attributes
 
 import asyncio
-import datetime  # noqa: ICN001
+import datetime
 import json
 import logging
 import threading
